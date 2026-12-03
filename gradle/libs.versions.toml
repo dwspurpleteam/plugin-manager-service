@@ -1,4 +1,5 @@
 [versions]
+org-semver4j-semver4j-version = "6.0.0"
 dev-detekt-version = "2.0.0-alpha.6"
 io-github-mvettosi-tomlify-version = "1.0.0"
 io-quarkus-platform-version = "3.40.1"
@@ -15,6 +16,7 @@ com-networknt-json-schema-validator-version = "2.0.0"
 [bundles]
 
 [libraries]
+org-semver4j-semver4j = { group = "org.semver4j", name = "semver4j", version.ref = "org-semver4j-semver4j-version" }
 dev-detekt-rules-ktlint-wrapper = { group = "dev.detekt", name = "detekt-rules-ktlint-wrapper", version.ref = "dev-detekt-version" }
 io-quarkus-platform-quarkus-bom = { group = "io.quarkus.platform", name = "quarkus-bom", version.ref = "io-quarkus-platform-version" }
 io-quarkus-quarkus-kotlin = { group = "io.quarkus", name = "quarkus-kotlin" }
