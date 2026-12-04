@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
+import org.semver4j.Semver
 import ru.itmo.pluginmanager.config.PluginManagerConfig
 import ru.itmo.pluginmanager.domain.ErrorCode
 import ru.itmo.pluginmanager.domain.PluginConfiguration
@@ -91,7 +92,7 @@ class DefaultConfigurationService(
             val metadata = permits.withPermit { registry.plugins(id, page) }
             val plugin = metadata.items.firstOrNull { it.id == pluginId }
             if (plugin != null) {
-                selected = plugin.latestVersion ?: permits.withPermit { registry.versions(id, pluginId) }.lastOrNull()
+                selected = plugin.latestVersion ?: latestVersion(permits.withPermit { registry.versions(id, pluginId) })
                 if (selected == null) throw PluginManagerException(ErrorCode.PLUGIN_NOT_FOUND, "Plugin has no versions")
             }
             if (selected == null && page >= metadata.totalPages) {
@@ -102,6 +103,13 @@ class DefaultConfigurationService(
         val selection = PluginSelection(pluginId, selected, id)
         get(selection)
         return selection
+    }
+
+    private fun latestVersion(versions: List<String>): String? {
+        val parsed = versions.map { version -> version to (Semver.parse(version) ?: return versions.lastOrNull()) }
+        return parsed.reduceOrNull { current, candidate ->
+            if (candidate.second >= current.second) candidate else current
+        }?.first
     }
 
     override suspend fun get(selection: PluginSelection): PluginConfiguration {
