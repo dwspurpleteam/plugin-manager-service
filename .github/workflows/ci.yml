@@ -163,3 +163,13 @@ jobs:
           IMAGE: ghcr.io/${{ github.repository_owner }}/plugin-manager-native-${{ github.ref_name }}
           VERSION: ${{ steps.project-version.outputs.version }}
         run: docker push "$IMAGE:$VERSION"
+  image:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev')
+    needs: integration-test
+    uses: dwspurpleteam/.github/.github/workflows/image.yml@main
+    with:
+      service: pluginmanager
+      artifact: quarkus-app
+      artifact-path: build/quarkus-app
+      dockerfile: src/main/docker/Dockerfile.jvm
+    secrets: inherit
