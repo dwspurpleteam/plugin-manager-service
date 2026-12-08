@@ -114,9 +114,66 @@ jobs:
           EASYP_BIN: ${{ runner.temp }}/easyp-bin/easyp
         run: ./gradlew integrationTest
 
-  publish-native-image:
-    name: Native image
+  build-native-image:
+    name: Build native image
     needs: integration-test
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.project-version.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install EasyP
+        run: |
+          mkdir -p "$RUNNER_TEMP/easyp-bin"
+          GOBIN="$RUNNER_TEMP/easyp-bin" go install github.com/easyp-tech/easyp/cmd/easyp@v0.17.0
+      - name: Build native executable
+        env:
+          EASYP_BIN: ${{ runner.temp }}/easyp-bin/easyp
+        run: |
+          ./gradlew quarkusBuild \
+            -Dquarkus.native.enabled=true \
+            -Dquarkus.native.container-build=true \
+            -Dquarkus.package.jar.enabled=false
+      - name: Read project version
+        id: project-version
+        run: |
+          echo "version=$(./gradlew -q properties | sed -n 's/^version: //p')" >> "$GITHUB_OUTPUT"
+      - name: Build native Docker image
+        env:
+          IMAGE: plugin-manager-native
+          VERSION: ${{ steps.project-version.outputs.version }}
+        run: docker build --file src/main/docker/Dockerfile.native --tag "$IMAGE:$VERSION" .
+      - name: Upload native executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-runner
+          path: build/*-runner
+          if-no-files-found: error
+      - name: Save native Docker image
+        if: github.event_name == 'push'
+        env:
+          VERSION: ${{ steps.project-version.outputs.version }}
+        run: docker save "plugin-manager-native:$VERSION" -o native-image.tar
+      - name: Upload native Docker image
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-image
+          path: native-image.tar
+          if-no-files-found: error
+
+  native-test:
+    name: Native tests
+    needs: build-native-image
     runs-on: ubuntu-latest
 
     steps:
@@ -133,36 +190,45 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/easyp-bin"
           GOBIN="$RUNNER_TEMP/easyp-bin" go install github.com/easyp-tech/easyp/cmd/easyp@v0.17.0
-      - name: Build and test native executable
+      - name: Download native executable
+        uses: actions/download-artifact@v4
+        with:
+          name: native-runner
+          path: build
+      - name: Run native tests
         env:
           EASYP_BIN: ${{ runner.temp }}/easyp-bin/easyp
         run: |
-          ./gradlew nativeTest \
-            -Dquarkus.native.enabled=true \
-            -Dquarkus.native.container-build=true \
-            -Dquarkus.package.jar.enabled=false
-      - name: Read project version
-        id: project-version
-        run: |
-          echo "version=$(./gradlew -q properties | sed -n 's/^version: //p')" >> "$GITHUB_OUTPUT"
-      - name: Build native Docker image
-        env:
-          IMAGE: ghcr.io/${{ github.repository_owner }}/plugin-manager-native-${{ github.ref_name }}
-          VERSION: ${{ steps.project-version.outputs.version }}
-        run: docker build --file src/main/docker/Dockerfile.native --tag "$IMAGE:$VERSION" .
+          chmod +x build/*-runner
+          ./gradlew nativeTest -x quarkusBuild
+
+  publish-native-image:
+    name: Publish native image
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev')
+    needs: [build-native-image, native-test]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download native Docker image
+        uses: actions/download-artifact@v4
+        with:
+          name: native-image
+      - name: Load native Docker image
+        run: docker load --input native-image.tar
       - name: Log in to GitHub Container Registry
-        if: github.event_name == 'push'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish native Docker image
-        if: github.event_name == 'push'
         env:
           IMAGE: ghcr.io/${{ github.repository_owner }}/plugin-manager-native-${{ github.ref_name }}
-          VERSION: ${{ steps.project-version.outputs.version }}
-        run: docker push "$IMAGE:$VERSION"
+          VERSION: ${{ needs.build-native-image.outputs.version }}
+        run: |
+          docker tag "plugin-manager-native:$VERSION" "$IMAGE:$VERSION"
+          docker push "$IMAGE:$VERSION"
+
   image:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev')
     needs: integration-test
