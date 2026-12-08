@@ -59,6 +59,7 @@ val nativeTestTask = tasks.register<Test>("nativeTest") {
 }
 dependencies {
     implementation(enforcedPlatform(libs.io.quarkus.platform.quarkus.bom))
+    implementation(libs.org.semver4j.semver4j)
 
     // Kotlin и CDI
     implementation(libs.io.quarkus.quarkus.kotlin)
