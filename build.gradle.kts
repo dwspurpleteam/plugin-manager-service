@@ -18,6 +18,42 @@ apply(from = "scripts/detekt.gradle.kts")
 apply(from = "scripts/generate-jooq.gradle.kts")
 apply(from = "scripts/generate-protobuf.gradle.kts")
 
+tasks.register<Exec>("loadTest") {
+    group = "verification"
+    description = "Runs a local k6 load test against the Docker Compose stack."
+    val runtime = providers.gradleProperty("loadRuntime")
+        .orElse(providers.environmentVariable("LOAD_TEST_RUNTIME"))
+        .orElse("jvm")
+        .get()
+    if (runtime == "jvm") {
+        dependsOn(tasks.named("assemble"))
+    }
+    environment("LOAD_TEST_RUNTIME", runtime)
+
+    val scenario = providers.gradleProperty("scenario").orElse("mixed")
+    commandLine("bash", "load-tests/run.sh", scenario.get())
+
+    val parameters = mapOf(
+        "loadNativeImage" to "LOAD_TEST_NATIVE_IMAGE",
+        "activations" to "ACTIVATIONS",
+        "perCall" to "PER_CALL",
+        "durationSeconds" to "DURATION_SECONDS",
+        "warmupSeconds" to "WARMUP_SECONDS",
+        "rps" to "RPS",
+        "lifecycleRate" to "LIFECYCLE_RATE",
+        "lifecycleVus" to "LIFECYCLE_VUS",
+        "vus" to "VUS",
+        "rpc" to "RPC",
+        "grpcP99Ms" to "GRPC_P99_MS",
+        "probeMaxGapMs" to "PROBE_MAX_GAP_MS",
+        "probeDelayMs" to "PROBE_DELAY_MS",
+        "probeStatus" to "PROBE_STATUS",
+    )
+    parameters.forEach { (property, variable) ->
+        providers.gradleProperty(property).orNull?.let { environment(variable, it) }
+    }
+}
+
 val integrationTest = sourceSets.getByName("integrationTest")
 configurations[integrationTest.implementationConfigurationName].extendsFrom(configurations.testImplementation.get())
 configurations[integrationTest.runtimeOnlyConfigurationName].extendsFrom(configurations.testRuntimeOnly.get())

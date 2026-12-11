@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: plugin_manager
+      POSTGRES_USER: load_test
+      POSTGRES_PASSWORD: load_test
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "load_test", "-d", "plugin_manager"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  plugin-stub:
+    image: node:22-alpine
+    command: ["node", "/stub.cjs"]
+    volumes:
+      - ../load-tests/stub.cjs:/stub.cjs:ro
+    environment:
+      PROBE_DELAY_MS: ${PROBE_DELAY_MS:-20}
+      PROBE_STATUS: ${PROBE_STATUS:-200}
+
+  registry-stub:
+    image: node:22-alpine
+    command: ["node", "/registry-stub.cjs"]
+    volumes:
+      - ../load-tests/registry-stub.cjs:/registry-stub.cjs:ro
+
+  manager:
+    image: eclipse-temurin:21-jre
+    command: ["java", "-Dplugin-manager.registries.local.url=http://registry-stub:8080", "-jar", "/app/quarkus-run.jar"]
+    volumes:
+      - ../build/quarkus-app:/app:ro
+    environment:
+      DB_HOST: postgres
+      DB_USERNAME: load_test
+      DB_PASSWORD: load_test
+      DB_MIGRATION_USERNAME: load_test
+      DB_MIGRATION_PASSWORD: load_test
+      PLUGIN_MANAGER_ALLOW_INSECURE_ACTIVATION_DELIVERY: "true"
+      PLUGIN_MANAGER_ACTIVATION_SECRET_KEY: local-load-testing-key-do-not-use-outside-this-stack
+    depends_on:
+      postgres:
+        condition: service_healthy
+      plugin-stub:
+        condition: service_started
+      registry-stub:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "bash", "-c", "true </dev/tcp/localhost/9000 && true </dev/tcp/localhost/8080"]
+      interval: 2s
+      timeout: 3s
+      retries: 90
+
+  k6:
+    image: grafana/k6:1.6.1
+    working_dir: /work
+    volumes:
+      - ../load-tests:/work/load-tests:ro
+      - ../proto:/work/proto:ro

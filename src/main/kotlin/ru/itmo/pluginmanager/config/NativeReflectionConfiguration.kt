@@ -1,6 +1,9 @@
 package ru.itmo.pluginmanager.config
 
 import io.quarkus.runtime.annotations.RegisterForReflection
+import ru.itmo.pluginmanager.api.ActivationResponse
+import ru.itmo.pluginmanager.api.DeactivationContext
+import ru.itmo.pluginmanager.api.RegisterActivationResponse
 import ru.itmo.pluginmanager.domain.MediaType
 import ru.itmo.pluginmanager.domain.PluginBackend
 import ru.itmo.pluginmanager.domain.PluginConfiguration
@@ -20,6 +23,9 @@ import ru.itmo.pluginmanager.registry.RegistryPlugin
         ActivationRouteRecord::class,
         ActivationWorkRecord::class,
         PluginActivationRecord::class,
+        ActivationResponse::class,
+        DeactivationContext::class,
+        RegisterActivationResponse::class,
         MediaType::class,
         PluginBackend::class,
         PluginConfiguration::class,
