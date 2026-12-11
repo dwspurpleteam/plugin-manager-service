@@ -1,0 +1,6 @@
+services:
+  manager:
+    image: ${LOAD_TEST_NATIVE_IMAGE:-plugin-manage-service:native}
+    pull_policy: never
+    command: ["-Dplugin-manager.registries.local.url=http://registry-stub:8080"]
+    volumes: !reset []
