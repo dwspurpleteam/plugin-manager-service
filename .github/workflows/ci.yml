@@ -113,6 +113,16 @@ jobs:
         env:
           EASYP_BIN: ${{ runner.temp }}/easyp-bin/easyp
         run: ./gradlew integrationTest
+      - name: Upload process recovery diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: process-recovery-${{ github.run_attempt }}
+          path: |
+            build/process-recovery.log
+            build/test-results/integrationTest/TEST-*.ProcessRecoveryTest.xml
+          if-no-files-found: ignore
+          retention-days: 7
 
   image:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev')

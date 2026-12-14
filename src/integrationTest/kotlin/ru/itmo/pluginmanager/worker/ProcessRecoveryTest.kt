@@ -11,6 +11,7 @@ import org.testcontainers.containers.GenericContainer
 import org.testcontainers.postgresql.PostgreSQLContainer
 import ru.itmo.pluginmanager.routes.ActivationSecrets
 import ru.itmo.pluginmanager.support.manifest
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.URI
@@ -34,8 +35,8 @@ class ProcessRecoveryTest {
     )
 
     /**
-     * Тест проверяет восстановление фоновой работы после реального перезапуска JVM.
-     * Ожидаемый результат: сохранённая ACTIVATING завершается после старта нового процесса,
+     * Тест проверяет восстановление после перезапуска JVM и обрыва первого запроса к реестру.
+     * Ожидаемый результат: повторный запрос приводит к ACTIVE и однократной доставке команды,
      * а появление latest 2.0.0 не изменяет уже закреплённую версию 1.0.0.
      */
     @Test
@@ -50,7 +51,10 @@ class ProcessRecoveryTest {
                 server.createContext("/") { exchange ->
                     val body = when (exchange.requestURI.path) {
                         "/v1/plugins" -> {
-                            observations.metadataRequests.incrementAndGet()
+                            if (observations.metadataRequests.incrementAndGet() == 1) {
+                                exchange.close()
+                                return@createContext
+                            }
                             """{"items":[{"id":"plugin","name":"Name","description":"Desc","latestVersion":"1.0.0"}],
                                 "page":1,"limit":20,"totalItems":1,"totalPages":1}"""
                         }
@@ -104,7 +108,7 @@ class ProcessRecoveryTest {
         val base = "http://127.0.0.1:$port"
         var process = start(postgres, redis, server.address.port, port, false)
         try {
-            await { get("$base/v1/activations/00000000-0000-0000-0000-000000000000").statusCode() == 404 }
+            await(process, "$base/v1/activations/00000000-0000-0000-0000-000000000000", 404)
             registerManifestSchema(base)
             val request = HttpRequest.newBuilder(URI("$base/v1/activations"))
                 .header("Content-Type", "application/json")
@@ -132,11 +136,9 @@ class ProcessRecoveryTest {
             assertEquals("ACTIVATING", mapper.readTree(get("$base/v1/activations/$id").body())["state"].asText())
             stop(process)
             process = start(postgres, redis, server.address.port, port, true)
-            await {
-                val response = get("$base/v1/activations/$id")
-                response.statusCode() == 200 && mapper.readTree(response.body())["state"].asText() == "ACTIVE"
-            }
-            assertEquals("1.0.0", mapper.readTree(get("$base/v1/activations/$id").body())["pluginVersion"].asText())
+            val active = await(process, "$base/v1/activations/$id", 200, "ACTIVE")
+            assertEquals("1.0.0", mapper.readTree(active.body())["pluginVersion"].asText())
+            assertTrue(observations.metadataRequests.get() >= 2)
             assertEquals(200, get("$base/v1/activations/$id/signal-route").statusCode())
             assertActivationCommand(observations)
             val secret = mapper.readTree(observations.activationMessage.get())["activationSecret"].asText()
@@ -151,8 +153,8 @@ class ProcessRecoveryTest {
                 exchange.responseBody.use { it.write(body.toByteArray()) }
             }
             process = start(postgres, redis, server.address.port, port, true)
-            await { get("$base/v1/activations/$id").statusCode() == 200 }
-            assertEquals("1.0.0", mapper.readTree(get("$base/v1/activations/$id").body())["pluginVersion"].asText())
+            val restored = await(process, "$base/v1/activations/$id", 200)
+            assertEquals("1.0.0", mapper.readTree(restored.body())["pluginVersion"].asText())
             assertEquals(before, observations.metadataRequests.get())
         } finally {
             stop(process)
@@ -190,6 +192,7 @@ class ProcessRecoveryTest {
         val builder = ProcessBuilder(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-Dplugin-manager.registries.recovery.url=http://127.0.0.1:$registryPort",
+            "-Dplugin-manager.activation.retry-delays=PT1S,PT2S",
             "-jar",
             "build/quarkus-app/quarkus-run.jar",
         )
@@ -206,8 +209,9 @@ class ProcessRecoveryTest {
                 "PLUGIN_MANAGER_ALLOW_INSECURE_ACTIVATION_DELIVERY" to "true",
             ),
         )
-        return builder.redirectErrorStream(true)
-            .redirectOutput(ProcessBuilder.Redirect.appendTo(Path.of("build/process-recovery.log").toFile())).start()
+        val log = Path.of("build/process-recovery.log").toFile()
+        val output = if (scheduler) ProcessBuilder.Redirect.appendTo(log) else ProcessBuilder.Redirect.to(log)
+        return builder.redirectErrorStream(true).redirectOutput(output).start()
     }
 
     private fun get(url: String): HttpResponse<String> = http.send(
@@ -215,13 +219,29 @@ class ProcessRecoveryTest {
         HttpResponse.BodyHandlers.ofString(),
     )
 
-    private fun await(condition: () -> Boolean) {
+    private fun await(process: Process, url: String, status: Int, state: String? = null): HttpResponse<String> {
         val deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos()
+        var last = "No response"
         while (System.nanoTime() < deadline) {
-            if (runCatching(condition).getOrDefault(false)) return
+            check(process.isAlive) { "JVM exited with code ${process.exitValue()} while waiting for $url" }
+            val response = try {
+                get(url)
+            } catch (exception: IOException) {
+                last = exception.toString()
+                null
+            }
+            if (response != null) last = "HTTP ${response.statusCode()} ${response.body()}"
+            if (response?.statusCode() == status && matchesState(response, state)) return response
             Thread.sleep(100)
         }
-        assertTrue(false, "Application did not reach expected state; inspect build/process-recovery.log")
+        error("Timed out waiting for $url (HTTP $status, state=$state). Last result: $last")
+    }
+
+    private fun matchesState(response: HttpResponse<String>, expected: String?): Boolean {
+        if (expected == null) return true
+        val actual = mapper.readTree(response.body())["state"].asText()
+        check(actual != "FAILED") { "Activation failed: ${response.body()}" }
+        return actual == expected
     }
 
     private fun stop(process: Process) {
