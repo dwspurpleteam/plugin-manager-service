@@ -2,8 +2,6 @@ package ru.itmo.pluginmanager.persistence
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import jakarta.enterprise.context.ApplicationScoped
-import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.reactive.asFlow
 import kotlinx.coroutines.reactive.awaitFirstOrNull
 import kotlinx.coroutines.reactive.awaitSingle
 import org.jooq.JSONB
@@ -147,15 +145,6 @@ class JooqActivationStore(private val tx: JooqTransaction, private val mapper: O
         dsl.selectFrom(PLUGIN_ACTIVATION)
             .where(PLUGIN_ACTIVATION.ACTIVATION_ID.eq(activationId))
             .awaitFirstOrNull()?.toDomain(mapper)
-    }
-
-    override suspend fun findActiveByCall(callId: String) = tx.transaction { dsl ->
-        dsl.selectFrom(PLUGIN_ACTIVATION)
-            .where(PLUGIN_ACTIVATION.CALL_ID.eq(callId))
-            .and(PLUGIN_ACTIVATION.STATE.eq(DatabaseActivationState.ACTIVE))
-            .asFlow()
-            .toList()
-            .map { it.toDomain(mapper) }
     }
 
     override suspend fun route(activationId: UUID) = tx.transaction { it.readRoute(activationId) }

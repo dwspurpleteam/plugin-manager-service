@@ -1,6 +1,5 @@
 package ru.itmo.pluginmanager.api
 
-import io.quarkus.runtime.annotations.RegisterForReflection
 import ru.itmo.pluginmanager.domain.ActivationContext
 import ru.itmo.pluginmanager.domain.ActivationState
 import ru.itmo.pluginmanager.domain.ErrorCode
@@ -54,5 +53,4 @@ data class SignalRouteResponse(
 
 data class MediaTypesResponse(val activationId: UUID, val mediaTypes: Set<MediaType>)
 
-@RegisterForReflection
 data class ErrorResponse(val code: ErrorCode, val message: String, val activationId: UUID? = null)

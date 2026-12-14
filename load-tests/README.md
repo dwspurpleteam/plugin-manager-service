@@ -8,22 +8,7 @@
 ./gradlew loadTest -Pscenario=mixed
 ```
 
-В режиме JVM задача `loadTest` выполняет `assemble` перед прогоном. Без `-Pscenario` запускается `mixed`. Для прямого запуска используй `./load-tests/run.sh grpc|health|mixed` с предварительным `./gradlew assemble`. Контейнер читает сборку из `build/quarkus-app`. Каждый запуск поднимает отдельный Compose-проект с PostgreSQL, собранным JVM-сервисом и HTTP-заглушкой. Порты остаются внутри Docker-сети. Flyway применяет штатные миграции, затем скрипт создаёт тестовые активации и маршруты напрямую в отдельной БД. Так измеряются проверка прав и работа воркера без этапа регистрации и активации плагинов. После прогона скрипт удаляет созданные контейнеры и данные стенда.
-
-## JVM и native
-
-По умолчанию используется JVM. Чтобы переключиться на native, предварительно собери Linux-образ штатным Dockerfile и укажи `-PloadRuntime=native`:
-
-```bash
-./gradlew quarkusBuild \
-  -Dquarkus.native.enabled=true \
-  -Dquarkus.native.container-build=true \
-  -Dquarkus.package.jar.enabled=false
-docker build -f src/main/docker/Dockerfile.native -t plugin-manage-service:native .
-./gradlew loadTest -Pscenario=mixed -PloadRuntime=native
-```
-
-По умолчанию стенд использует локальный образ `plugin-manage-service:native`. Для другого тега укажи `-PloadNativeImage=<образ:тег>`. При прямом запуске скрипта используются переменные `LOAD_TEST_RUNTIME` и `LOAD_TEST_NATIVE_IMAGE`. Для явного выбора JVM укажи `-PloadRuntime=jvm`. Режим и тег native-образа записываются в отчёт.
+Задача `loadTest` выполняет `assemble` перед прогоном. Без `-Pscenario` запускается `mixed`. Для прямого запуска используй `./load-tests/run.sh grpc|health|mixed` с предварительным `./gradlew assemble`. Контейнер читает сборку из `build/quarkus-app`. Каждый запуск поднимает отдельный Compose-проект с PostgreSQL, собранным JVM-сервисом и HTTP-заглушкой. Порты остаются внутри Docker-сети. Flyway применяет штатные миграции, затем скрипт создаёт тестовые активации и маршруты напрямую в отдельной БД. Так измеряются проверка прав и работа воркера без этапа регистрации и активации плагинов. После прогона скрипт удаляет созданные контейнеры и данные стенда.
 
 ## Сценарии
 

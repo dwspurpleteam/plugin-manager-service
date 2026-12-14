@@ -225,44 +225,6 @@ transaction.transaction { dsl ->
 
 Результирующий локальный образ — `local/plugin-manage-service:jvm`.
 
-## Создание native-исполняемого файла
-
-Для нативной компиляции требуются Docker и работающий демон Docker. Сначала сборка
-генерирует исходный код jOOQ и Protobuf, затем создаёт native runner:
-
-```shell script
-./gradlew nativeTest \
-  -Dquarkus.native.enabled=true \
-  -Dquarkus.native.container-build=true \
-  -Dquarkus.package.jar.enabled=false
-```
-
-Команда создаёт `build/plugin-manage-service-1.0.0-SNAPSHOT-runner` и запускает
-проверку работоспособности native-image для этого исполняемого файла.
-
-Чтобы собрать исполняемый файл без запуска native-тестов, используйте:
-
-```shell script
-./gradlew quarkusBuild \
-  -Dquarkus.native.enabled=true \
-  -Dquarkus.native.container-build=true \
-  -Dquarkus.package.jar.enabled=false
-```
-
-Dockerfile предназначен только для запуска и упаковывает предварительно собранный
-native runner; Gradle и Testcontainers не запускаются во время `docker build`:
-
-```shell script
-docker build -t plugin-manage-service:native .
-docker run --rm -p 8080:8080 -p 9000:9000 plugin-manage-service:native
-```
-
-CI pipeline запускает этап `native-test` после интеграционных тестов JVM. Он собирает
-native image в контейнере и выполняет `nativeTest`.
-
-Подробнее о сборке нативных исполняемых файлов см. в руководстве
-<https://quarkus.io/guides/gradle-tooling>.
-
 ## Связанные руководства
 
 - REST Jackson ([руководство](https://quarkus.io/guides/rest#json-serialisation)): поддержка сериализации Jackson для Quarkus REST. Это расширение несовместимо с расширением quarkus-resteasy и любыми расширениями, которые от него зависят

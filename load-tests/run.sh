@@ -53,28 +53,13 @@ report="build/load-tests/$mode-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
     *) echo "Unknown RPC: $rpc" >&2; exit 2 ;;
   esac
 
-  runtime=${LOAD_TEST_RUNTIME:-jvm}
-  compose_files=(-f deploy/load-test.compose.yaml)
-  case "$runtime" in
-    jvm)
-      if [[ ! -f build/quarkus-app/quarkus-run.jar ]]; then
-        echo 'Run ./gradlew assemble to build the service first' >&2
-        exit 2
-      fi
-      ;;
-    native)
-      export LOAD_TEST_NATIVE_IMAGE=${LOAD_TEST_NATIVE_IMAGE:-plugin-manage-service:native}
-      if ! docker image inspect "$LOAD_TEST_NATIVE_IMAGE" >/dev/null; then
-        printf 'Build or pull the native image %s before running the load test\n' "$LOAD_TEST_NATIVE_IMAGE" >&2
-        exit 2
-      fi
-      compose_files+=(-f deploy/load-test-native.compose.yaml)
-      ;;
-    *) echo 'LOAD_TEST_RUNTIME must be jvm or native' >&2; exit 2 ;;
-  esac
+  if [[ ! -f build/quarkus-app/quarkus-run.jar ]]; then
+    echo 'Run ./gradlew assemble to build the service first' >&2
+    exit 2
+  fi
 
   project=$(mktemp -d "${TMPDIR:-/tmp}/pm-load.XXXXXXXX")
-  compose=(docker compose --ansi never --project-name "$(basename "$project" | tr '[:upper:].' '[:lower:]-')" "${compose_files[@]}")
+  compose=(docker compose --ansi never --project-name "$(basename "$project" | tr '[:upper:].' '[:lower:]-')" -f deploy/load-test.compose.yaml)
   cleanup() {
     "${compose[@]}" down -v --remove-orphans >&2 || true
     rmdir "$project"
@@ -91,12 +76,8 @@ report="build/load-tests/$mode-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
   "${compose[@]}" exec -T postgres psql -X -U load_test -d plugin_manager -v ON_ERROR_STOP=1 \
     -v "activations=$activations" -v "per_call=$per_call" -v "health=$health" -v "lifecycle=$lifecycle" < load-tests/seed.sql
 
-  printf 'Mode=%s runtime=%s RPC=%s activations=%s per_call=%s warmup=%ss duration=%ss RPS=%s VUs=%s lifecycle_rate=%s lifecycle_VUs=%s probe_delay=%sms probe_status=%s\n' \
-    "$mode" "$runtime" "$rpc" "$activations" "$per_call" "$warmup" "$duration" "$rps" "$vus" "$lifecycle_rate" "$lifecycle_vus" "${PROBE_DELAY_MS:-20}" "${PROBE_STATUS:-200}"
-
-  if [[ "$runtime" == native ]]; then
-    printf 'Native image: %s\n' "$LOAD_TEST_NATIVE_IMAGE"
-  fi
+  printf 'Mode=%s runtime=jvm RPC=%s activations=%s per_call=%s warmup=%ss duration=%ss RPS=%s VUs=%s lifecycle_rate=%s lifecycle_VUs=%s probe_delay=%sms probe_status=%s\n' \
+    "$mode" "$rpc" "$activations" "$per_call" "$warmup" "$duration" "$rps" "$vus" "$lifecycle_rate" "$lifecycle_vus" "${PROBE_DELAY_MS:-20}" "${PROBE_STATUS:-200}"
 
   run_k6() {
     local phase_mode=$1 phase_duration=$2 phase_lifecycle_rate=$3
