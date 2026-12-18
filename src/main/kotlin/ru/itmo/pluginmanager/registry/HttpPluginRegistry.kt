@@ -13,6 +13,7 @@ import org.jboss.resteasy.reactive.RestResponse
 import ru.itmo.pluginmanager.config.PluginManagerConfig
 import ru.itmo.pluginmanager.domain.ErrorCode
 import ru.itmo.pluginmanager.domain.PluginManagerException
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -84,6 +85,8 @@ class HttpPluginRegistry(private val config: PluginManagerConfig, private val ma
         throw PluginManagerException(ErrorCode.REGISTRY_UNAVAILABLE, "Registry request failed", exception)
     } catch (exception: JsonProcessingException) {
         throw PluginManagerException(ErrorCode.REGISTRY_INVALID_RESPONSE, "Invalid registry JSON", exception)
+    } catch (exception: IOException) {
+        throw PluginManagerException(ErrorCode.REGISTRY_UNAVAILABLE, "Registry request failed", exception)
     }
 
     @PreDestroy

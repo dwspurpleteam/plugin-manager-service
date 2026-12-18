@@ -63,7 +63,7 @@ class LifecycleContractTest {
                 .setActivationSecret(message.activationSecret)
                 .setEventType(EventType.EVENT_TYPE_PARTICIPANT_JOINED)
                 .build()
-            allowedDuringNotification = RoutesServiceImpl(store, configurations, secrets)
+            allowedDuringNotification = RoutesServiceImpl(store, secrets)
                 .getPermissionsForEvent(request).canSend
         }
     }

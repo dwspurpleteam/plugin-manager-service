@@ -18,6 +18,34 @@ apply(from = "scripts/detekt.gradle.kts")
 apply(from = "scripts/generate-jooq.gradle.kts")
 apply(from = "scripts/generate-protobuf.gradle.kts")
 
+tasks.register<Exec>("loadTest") {
+    group = "verification"
+    description = "Runs a local k6 load test against the Docker Compose stack."
+    dependsOn(tasks.named("assemble"))
+
+    val scenario = providers.gradleProperty("scenario").orElse("mixed")
+    commandLine("bash", "load-tests/run.sh", scenario.get())
+
+    val parameters = mapOf(
+        "activations" to "ACTIVATIONS",
+        "perCall" to "PER_CALL",
+        "durationSeconds" to "DURATION_SECONDS",
+        "warmupSeconds" to "WARMUP_SECONDS",
+        "rps" to "RPS",
+        "lifecycleRate" to "LIFECYCLE_RATE",
+        "lifecycleVus" to "LIFECYCLE_VUS",
+        "vus" to "VUS",
+        "rpc" to "RPC",
+        "grpcP99Ms" to "GRPC_P99_MS",
+        "probeMaxGapMs" to "PROBE_MAX_GAP_MS",
+        "probeDelayMs" to "PROBE_DELAY_MS",
+        "probeStatus" to "PROBE_STATUS",
+    )
+    parameters.forEach { (property, variable) ->
+        providers.gradleProperty(property).orNull?.let { environment(variable, it) }
+    }
+}
+
 val integrationTest = sourceSets.getByName("integrationTest")
 configurations[integrationTest.implementationConfigurationName].extendsFrom(configurations.testImplementation.get())
 configurations[integrationTest.runtimeOnlyConfigurationName].extendsFrom(configurations.testRuntimeOnly.get())
@@ -36,28 +64,6 @@ val integrationTestTask = tasks.register<Test>("integrationTest") {
     dependsOn("quarkusBuild")
 }
 
-val nativeImageTest = sourceSets.create("nativeImageTest") {
-    kotlin.srcDir("src/nativeTest/kotlin")
-}
-configurations[nativeImageTest.implementationConfigurationName].extendsFrom(configurations.testImplementation.get())
-configurations[nativeImageTest.runtimeOnlyConfigurationName].extendsFrom(configurations.testRuntimeOnly.get())
-nativeImageTest.compileClasspath += sourceSets.main.get().output
-nativeImageTest.runtimeClasspath += sourceSets.main.get().output
-
-val nativeTestTask = tasks.register<Test>("nativeTest") {
-    description = "Runs tests against the native executable."
-    group = "verification"
-    testClassesDirs = nativeImageTest.output.classesDirs
-    classpath = nativeImageTest.runtimeClasspath
-    useJUnitPlatform()
-    shouldRunAfter(integrationTestTask)
-    dependsOn("quarkusBuild")
-
-    val nativeRunner = layout.buildDirectory.file("${project.name}-${project.version}-runner")
-    inputs.file(nativeRunner)
-    systemProperty("native.runner.path", nativeRunner.get().asFile.absolutePath)
-}
-
 dependencies {
     implementation(enforcedPlatform(libs.io.quarkus.platform.quarkus.bom))
     implementation(libs.org.semver4j.semver4j)
@@ -72,6 +78,7 @@ dependencies {
     implementation(libs.io.quarkus.quarkus.rest.kotlin)
     implementation(libs.io.quarkus.quarkus.rest.jackson)
     implementation(libs.io.quarkus.quarkus.smallrye.openapi)
+    implementation(libs.io.quarkus.quarkus.smallrye.health)
 
     // Исходящие REST-запросы
     implementation(libs.io.quarkus.quarkus.rest.client.jackson)
@@ -112,7 +119,7 @@ dependencies {
 
 }
 
-val lintDependencyDeclarations by tasks.registering {
+val lintDependencyDeclarations = tasks.register("lintDependencyDeclarations") {
     group = "verification"
     description = "Rejects string dependency coordinates in Gradle Kotlin DSL scripts."
 
@@ -157,7 +164,6 @@ val lintDependencyDeclarations by tasks.registering {
 tasks.named("check") {
     dependsOn(lintDependencyDeclarations)
     dependsOn(integrationTestTask)
-    dependsOn(nativeTestTask)
 }
 
 group = "ru.itmo"

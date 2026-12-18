@@ -9,6 +9,9 @@ import ru.itmo.pluginmanager.domain.PluginManagerException
 import ru.itmo.pluginmanager.domain.PluginSelection
 import ru.itmo.pluginmanager.domain.RegistrationResult
 import ru.itmo.pluginmanager.persistence.ActivationStore
+import ru.itmo.pluginmanager.persistence.Permission
+import ru.itmo.pluginmanager.persistence.PermissionStore
+import ru.itmo.pluginmanager.persistence.PermittedPlugin
 import ru.itmo.pluginmanager.persistence.WorkStore
 import ru.itmo.pluginmanager.worker.WorkKind
 import ru.itmo.pluginmanager.worker.WorkLease
@@ -18,6 +21,7 @@ import java.util.UUID
 
 class MemoryStores :
     ActivationStore,
+    PermissionStore,
     WorkStore {
     var activation = Activation(
         UUID.randomUUID(),
@@ -62,9 +66,30 @@ class MemoryStores :
         }
     }
     override suspend fun find(activationId: UUID) = activation.takeIf { it.activationId == activationId }
-    override suspend fun findActiveByCall(callId: String) = listOf(activation).filter {
-        it.request.callId == callId && it.state == ActivationState.ACTIVE
+    override suspend fun permitted(
+        callId: String,
+        activationId: UUID?,
+        permission: Permission,
+    ): List<PermittedPlugin> {
+        val route = savedRoute
+        val selection = activation.selection
+        if (route == null || selection == null) return emptyList()
+        val visible = activation.state == ActivationState.ACTIVE ||
+            (activationId != null && activation.state == ActivationState.ACTIVATING)
+        val matches = when (permission) {
+            is Permission.Action -> permission.name in route.allowedActions
+
+            is Permission.Media -> permission.type in route.allowedMediaTypes
+
+            is Permission.Event -> route.allowedEventTypes?.contains(permission.name)
+                ?: (permission.group in route.allowedEventGroups.orEmpty())
+        }
+        return listOf(PermittedPlugin(activation.request.pluginId, selection.pluginVersion)).filter {
+            visible && matches && callId == activation.request.callId &&
+                (activationId == null || activationId == activation.activationId)
+        }
     }
+
     override suspend fun route(activationId: UUID) = savedRoute
     override suspend fun controlUrl(activationId: UUID) = savedControlUrl
 

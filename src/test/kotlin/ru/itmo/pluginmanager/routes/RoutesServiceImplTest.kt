@@ -5,10 +5,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.itmo.pluginmanager.application.ConfigurationService
 import ru.itmo.pluginmanager.domain.ActivationRoute
 import ru.itmo.pluginmanager.domain.ActivationState
-import ru.itmo.pluginmanager.domain.PluginConfiguration
 import ru.itmo.pluginmanager.domain.PluginSelection
 import ru.itmo.pluginmanager.routes.v1.CheckActionPermissionRequest
 import ru.itmo.pluginmanager.routes.v1.CheckEventPermissionRequest
@@ -16,19 +14,14 @@ import ru.itmo.pluginmanager.routes.v1.CheckMediaPermissionRequest
 import ru.itmo.pluginmanager.routes.v1.EventType
 import ru.itmo.pluginmanager.routes.v1.MediaType
 import ru.itmo.pluginmanager.support.MemoryStores
-import ru.itmo.pluginmanager.support.manifest
 import java.util.UUID
 import ru.itmo.pluginmanager.domain.MediaType as ManifestMediaType
 
 class RoutesServiceImplTest {
     private val store = MemoryStores()
     private val selection = PluginSelection("plugin", "1.0.0", "registry")
-    private val configuration = object : ConfigurationService {
-        override suspend fun resolve(pluginId: String, pluginVersion: String?, registryId: String?) = selection
-        override suspend fun get(selection: PluginSelection) = PluginConfiguration(selection, manifest())
-    }
     private val secrets = ActivationSecrets("0123456789abcdef0123456789abcdef")
-    private val service = RoutesServiceImpl(store, configuration, secrets)
+    private val service = RoutesServiceImpl(store, secrets)
 
     private fun savedRoute(
         eventTypes: Set<String>? = setOf("participant.joined"),

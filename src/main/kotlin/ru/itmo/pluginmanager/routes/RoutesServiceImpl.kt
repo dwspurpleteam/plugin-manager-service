@@ -1,11 +1,9 @@
 package ru.itmo.pluginmanager.routes
 
 import jakarta.enterprise.context.ApplicationScoped
-import ru.itmo.pluginmanager.application.ConfigurationService
-import ru.itmo.pluginmanager.domain.Activation
-import ru.itmo.pluginmanager.domain.ActivationRoute
-import ru.itmo.pluginmanager.domain.ActivationState
-import ru.itmo.pluginmanager.persistence.ActivationStore
+import ru.itmo.pluginmanager.persistence.Permission
+import ru.itmo.pluginmanager.persistence.PermissionStore
+import ru.itmo.pluginmanager.persistence.PermittedPlugin
 import ru.itmo.pluginmanager.routes.v1.CheckActionPermissionRequest
 import ru.itmo.pluginmanager.routes.v1.CheckActionPermissionResponse
 import ru.itmo.pluginmanager.routes.v1.CheckEventPermissionRequest
@@ -19,27 +17,21 @@ import ru.itmo.pluginmanager.domain.MediaType as ManifestMediaType
 import ru.itmo.pluginmanager.routes.v1.MediaType as RouteMediaType
 
 @ApplicationScoped
-class RoutesServiceImpl(
-    private val activations: ActivationStore,
-    @Suppress("UnusedPrivateProperty") private val configurations: ConfigurationService,
-    private val secrets: ActivationSecrets,
-) : RoutesService {
+class RoutesServiceImpl(private val permissions: PermissionStore, private val secrets: ActivationSecrets) :
+    RoutesService {
     override suspend fun checkAction(request: CheckActionPermissionRequest): CheckActionPermissionResponse {
         val allowed = request.activationId.isNotBlank() && request.action.isNotBlank() &&
-            activeRoutes(request.callId, request.activationId, request.activationSecret).any { (_, route) ->
-                request.action in route.allowedActions
-            }
+            permitted(request.callId, request.activationId, request.activationSecret, Permission.Action(request.action))
+                .isNotEmpty()
         return CheckActionPermissionResponse.newBuilder().setAllowed(allowed).build()
     }
 
     override suspend fun getPermissionsForEvent(request: CheckEventPermissionRequest): CheckEventPermissionResponse {
-        val pluginIds = activeRoutes(request.callId, request.activationId, request.activationSecret)
-            .filter { (_, route) ->
-                route.allowedEventTypes?.let { request.eventType.eventName() in it }
-                    ?: (request.eventType.groupName() in route.allowedEventGroups.orEmpty())
-            }
-            .map { (activation) -> activation.request.pluginId }
-            .distinct()
+        val pluginIds = request.eventType.eventName()?.let { name ->
+            val event = Permission.Event(name, request.eventType.groupName())
+            permitted(request.callId, request.activationId, request.activationSecret, event)
+                .map { it.id }.distinct()
+        }.orEmpty()
         return CheckEventPermissionResponse.newBuilder()
             .setEventType(request.eventType)
             .setCanSend(pluginIds.isNotEmpty())
@@ -48,13 +40,12 @@ class RoutesServiceImpl(
     }
 
     override suspend fun getPermissionsForMedia(request: CheckMediaPermissionRequest): CheckMediaPermissionResponse {
-        val pluginIds = request.mediaType.manifestMediaType()?.let { requestedMediaType ->
-            activeRoutes(request.callId, request.activationId, request.activationSecret)
-                .filter { (_, route) -> requestedMediaType in route.allowedMediaTypes }
-                .map { (activation) ->
+        val pluginIds = request.mediaType.manifestMediaType()?.let { type ->
+            permitted(request.callId, request.activationId, request.activationSecret, Permission.Media(type))
+                .map { plugin ->
                     PluginInfo.newBuilder()
-                        .setPluginId(activation.request.pluginId)
-                        .setPluginVersion(requireNotNull(activation.selection).pluginVersion)
+                        .setPluginId(plugin.id)
+                        .setPluginVersion(plugin.version)
                         .build()
                 }
                 .distinct()
@@ -66,25 +57,17 @@ class RoutesServiceImpl(
             .build()
     }
 
-    private suspend fun activeRoutes(
+    private suspend fun permitted(
         callId: String,
         activationId: String,
         secret: String,
-    ): List<Pair<Activation, ActivationRoute>> =
-        activeActivations(callId, activationId, secret).mapNotNull { activation ->
-            activations.route(activation.activationId)?.let { activation to it }
-        }
-
-    @Suppress("ReturnCount")
-    private suspend fun activeActivations(callId: String, activationId: String, secret: String): List<Activation> {
-        if (activationId.isEmpty()) return activations.findActiveByCall(callId)
-        if (!secrets.matches(callId, activationId, secret)) return emptyList()
-        val id = runCatching { UUID.fromString(activationId) }.getOrNull() ?: return emptyList()
-        val activation = activations.find(id) ?: return emptyList()
-        if (activation.request.callId != callId || activation.selection == null) return emptyList()
-        if (activation.state == ActivationState.ACTIVE) return listOf(activation)
-        if (activation.state != ActivationState.ACTIVATING || activations.route(id) == null) return emptyList()
-        return listOf(activation)
+        permission: Permission,
+    ): List<PermittedPlugin> {
+        if (activationId.isEmpty()) return permissions.permitted(callId, null, permission)
+        return runCatching { UUID.fromString(activationId) }.getOrNull()
+            ?.takeIf { secrets.matches(callId, activationId, secret) }
+            ?.let { permissions.permitted(callId, it, permission) }
+            .orEmpty()
     }
 
     private fun EventType.eventName(): String? = eventNames[this]

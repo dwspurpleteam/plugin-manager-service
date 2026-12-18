@@ -16,10 +16,14 @@ import org.junit.jupiter.api.Test
 import ru.itmo.pluginmanager.database.JooqTransaction
 import ru.itmo.pluginmanager.database.PostgresTestResource
 import ru.itmo.pluginmanager.domain.ActivationRequest
+import ru.itmo.pluginmanager.domain.ActivationRoute
 import ru.itmo.pluginmanager.domain.ActivationState
 import ru.itmo.pluginmanager.domain.ErrorCode
+import ru.itmo.pluginmanager.domain.MediaType
+import ru.itmo.pluginmanager.domain.PluginSelection
 import ru.itmo.pluginmanager.worker.WorkKind
 import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 
 @QuarkusTest
@@ -31,6 +35,9 @@ class SingleActivationTest {
     @Inject
     lateinit var mapper: ObjectMapper
 
+    @Inject
+    lateinit var permissions: PermissionStore
+
     private fun storage(): ActivationStore = JooqActivationStore(transaction, mapper)
 
     private fun work(): WorkStore = JooqWorkStore(transaction)
@@ -40,6 +47,49 @@ class SingleActivationTest {
     private suspend fun reset() = transaction.transaction { dsl ->
         dsl.query("TRUNCATE activation_work, activation_state_history, activation_route, plugin_activation")
             .awaitFirstOrNull()
+    }
+
+    /**
+     * Тест проверяет выбор разрешённых маршрутов по звонку и конкретной активации.
+     * Ожидаемый результат: до ACTIVE маршрут доступен только адресно, после STOPPING недоступен.
+     */
+    @Test
+    fun `permission query respects call state and route filters`() = runBlocking {
+        reset()
+        val store = storage()
+        val input = request()
+        val id = store.register(input).activationId
+        val lease = work().claim(WorkKind.ACTIVATE, 1, Duration.ofSeconds(30)).single()
+        val event = Permission.Event("participant.joined", "participant")
+        val audio = Permission.Media(MediaType.AUDIO)
+        val action = Permission.Action("mute")
+        val expected = listOf(PermittedPlugin("plugin", "1"))
+        store.pinSelection(lease, PluginSelection("plugin", "1", "registry"))
+        assertEquals(emptyList<Any>(), permissions.permitted(input.callId, id, action))
+        store.saveRoute(
+            lease,
+            ActivationRoute(
+                UUID.randomUUID(),
+                id,
+                "https://example.com",
+                null,
+                setOf("participant"),
+                "https://example.com/health",
+                setOf(MediaType.AUDIO),
+                setOf("mute"),
+            ),
+        )
+        assertEquals(expected, permissions.permitted(input.callId, id, action))
+        assertEquals(emptyList<Any>(), permissions.permitted(input.callId, null, event))
+        store.activate(lease, Instant.EPOCH)
+        assertEquals(expected, permissions.permitted(input.callId, null, event))
+        assertEquals(expected, permissions.permitted(input.callId, null, audio))
+        assertEquals(emptyList<Any>(), permissions.permitted("other", id, action))
+        assertEquals(emptyList<Any>(), permissions.permitted(input.callId, UUID.randomUUID(), audio))
+        assertEquals(emptyList<Any>(), permissions.permitted(input.callId, id, Permission.Action("other")))
+        store.beginDeactivation(id, "user")
+        assertEquals(emptyList<Any>(), permissions.permitted(input.callId, id, action))
+        assertEquals(emptyList<Any>(), permissions.permitted(input.callId, null, audio))
     }
 
     @Test
