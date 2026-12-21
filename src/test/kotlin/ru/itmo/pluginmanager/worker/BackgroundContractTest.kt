@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class BackgroundContractTest {
     /**
      * Тест проверяет лимит захвата работы и отдельную очистку без удаления активаций.
-     * Ожидаемый результат: захват ограничен настройкой, процессоры и обе операции очистки вызываются.
+     * Ожидаемый результат: захват ограничен настройкой, процессоры и все операции очистки вызываются.
      */
     @Test
     fun `dispatch respects concurrency and executes maintenance ports`() = runBlocking {
@@ -25,6 +25,7 @@ class BackgroundContractTest {
         val processed = AtomicInteger()
         var history = false
         var routes = false
+        var batches = 0
         val work = object : WorkStore by memory {
             override suspend fun claim(kind: WorkKind, limit: Int, leaseDuration: Duration): List<WorkLease> {
                 assertTrue(limit <= 2)
@@ -55,6 +56,9 @@ class BackgroundContractTest {
                 history = true
                 return 0
             }
+            override suspend fun deletePermissionChecksBefore(cutoff: Instant, limit: Int): Int =
+                if (++batches == 1) limit else 0
+
             override suspend fun deleteInactiveRoutes(limit: Int): Int {
                 routes = true
                 return 0
@@ -72,5 +76,6 @@ class BackgroundContractTest {
         assertEquals(6, processed.get())
         assertTrue(history)
         assertTrue(routes)
+        assertEquals(2, batches)
     }
 }

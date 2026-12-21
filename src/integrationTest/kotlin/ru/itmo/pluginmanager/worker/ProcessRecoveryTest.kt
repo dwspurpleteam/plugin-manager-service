@@ -27,6 +27,8 @@ import java.util.concurrent.atomic.AtomicReference
 class ProcessRecoveryTest {
     private val mapper = ObjectMapper().registerKotlinModule()
     private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build()
+    private data class Scheduler(val enabled: Boolean = true, val idleTimeout: String = "PT5M")
+
     private data class EndpointObservations(
         val metadataRequests: AtomicInteger = AtomicInteger(),
         val activationMessage: AtomicReference<String> = AtomicReference(),
@@ -37,7 +39,7 @@ class ProcessRecoveryTest {
     /**
      * Тест проверяет восстановление после перезапуска JVM и обрыва первого запроса к реестру.
      * Ожидаемый результат: повторный запрос приводит к ACTIVE и однократной доставке команды,
-     * а появление latest 2.0.0 не изменяет уже закреплённую версию 1.0.0.
+     * появление latest 2.0.0 не меняет версию 1.0.0, после таймаута приходит команда остановки.
      */
     @Test
     @Timeout(120)
@@ -106,7 +108,7 @@ class ProcessRecoveryTest {
     ) {
         val port = ServerSocket(0).use { it.localPort }
         val base = "http://127.0.0.1:$port"
-        var process = start(postgres, redis, server.address.port, port, false)
+        var process = start(postgres, redis, server.address.port, port, Scheduler(enabled = false))
         try {
             await(process, "$base/v1/activations/00000000-0000-0000-0000-000000000000", 404)
             registerManifestSchema(base)
@@ -135,7 +137,7 @@ class ProcessRecoveryTest {
             val id = mapper.readTree(created.body())["activationId"].asText()
             assertEquals("ACTIVATING", mapper.readTree(get("$base/v1/activations/$id").body())["state"].asText())
             stop(process)
-            process = start(postgres, redis, server.address.port, port, true)
+            process = start(postgres, redis, server.address.port, port, Scheduler())
             val active = await(process, "$base/v1/activations/$id", 200, "ACTIVE")
             assertEquals("1.0.0", mapper.readTree(active.body())["pluginVersion"].asText())
             assertTrue(observations.metadataRequests.get() >= 2)
@@ -152,13 +154,23 @@ class ProcessRecoveryTest {
                 exchange.sendResponseHeaders(200, body.toByteArray().size.toLong())
                 exchange.responseBody.use { it.write(body.toByteArray()) }
             }
-            process = start(postgres, redis, server.address.port, port, true)
+            process = start(postgres, redis, server.address.port, port, Scheduler(idleTimeout = "PT3S"))
             val restored = await(process, "$base/v1/activations/$id", 200)
             assertEquals("1.0.0", mapper.readTree(restored.body())["pluginVersion"].asText())
             assertEquals(before, observations.metadataRequests.get())
+            await(process, "$base/v1/activations/$id", 200, "STOPPED")
+            assertIdleStop(observations, id)
         } finally {
             stop(process)
         }
+    }
+
+    private fun assertIdleStop(observations: EndpointObservations, id: String) {
+        val command = mapper.readTree(observations.activationMessage.get())
+        assertEquals("deactivate", command["operation"].asText())
+        assertEquals("idle-timeout", command["requestedBy"].asText())
+        assertEquals(id, command["activationId"].asText())
+        assertEquals(2, observations.controlRequests.get())
     }
 
     private fun registerManifestSchema(base: String) {
@@ -187,12 +199,13 @@ class ProcessRecoveryTest {
         redis: GenericContainer<*>,
         registryPort: Int,
         port: Int,
-        scheduler: Boolean,
+        scheduler: Scheduler,
     ): Process {
         val builder = ProcessBuilder(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-Dplugin-manager.registries.recovery.url=http://127.0.0.1:$registryPort",
             "-Dplugin-manager.activation.retry-delays=PT1S,PT2S",
+            "-Dplugin-manager.activation.idle-timeout=${scheduler.idleTimeout}",
             "-jar",
             "build/quarkus-app/quarkus-run.jar",
         )
@@ -204,13 +217,13 @@ class ProcessRecoveryTest {
                 "DB_MIGRATION_PASSWORD" to postgres.password,
                 "REDIS_URL" to "redis://${redis.host}:${redis.firstMappedPort}",
                 "QUARKUS_HTTP_HOST" to "127.0.0.1", "QUARKUS_HTTP_PORT" to port.toString(),
-                "QUARKUS_SCHEDULER_ENABLED" to scheduler.toString(),
+                "QUARKUS_SCHEDULER_ENABLED" to scheduler.enabled.toString(),
                 "PLUGIN_MANAGER_ACTIVATION_SECRET_KEY" to "0123456789abcdef0123456789abcdef",
                 "PLUGIN_MANAGER_ALLOW_INSECURE_ACTIVATION_DELIVERY" to "true",
             ),
         )
         val log = Path.of("build/process-recovery.log").toFile()
-        val output = if (scheduler) ProcessBuilder.Redirect.appendTo(log) else ProcessBuilder.Redirect.to(log)
+        val output = if (scheduler.enabled) ProcessBuilder.Redirect.appendTo(log) else ProcessBuilder.Redirect.to(log)
         return builder.redirectErrorStream(true).redirectOutput(output).start()
     }
 

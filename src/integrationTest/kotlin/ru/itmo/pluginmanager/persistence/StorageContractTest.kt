@@ -1,6 +1,5 @@
 package ru.itmo.pluginmanager.persistence
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.quarkus.test.common.QuarkusTestResource
 import io.quarkus.test.junit.QuarkusTest
 import jakarta.inject.Inject
@@ -43,9 +42,9 @@ class StorageContractTest {
     lateinit var transaction: JooqTransaction
 
     @Inject
-    lateinit var mapper: ObjectMapper
+    lateinit var activations: ActivationStore
 
-    private fun storage(): ActivationStore = JooqActivationStore(transaction, mapper)
+    private fun storage(): ActivationStore = activations
 
     private fun work(): WorkStore = JooqWorkStore(transaction)
 
@@ -54,8 +53,10 @@ class StorageContractTest {
     private fun request() = ActivationRequest(UUID.randomUUID().toString(), "plugin", "user", "key")
 
     private suspend fun reset() = transaction.transaction { dsl ->
-        dsl.query("TRUNCATE activation_work, activation_state_history, activation_route, plugin_activation")
-            .awaitFirstOrNull()
+        dsl.query(
+            "TRUNCATE permission_check_event, activation_work, activation_state_history, activation_route, " +
+                "plugin_activation",
+        ).awaitFirstOrNull()
     }
 
     /**

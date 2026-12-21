@@ -106,6 +106,12 @@ class DefaultBackgroundJobs(
                 config.cleanup().batchSize(),
             )
             if (config.cleanup().inactiveRoutesEnabled()) maintenance.deleteInactiveRoutes(config.cleanup().batchSize())
+            val retention = maxOf(config.cleanup().historyRetention(), config.activation().idleTimeout())
+            val cutoff = clock.instant().minus(retention)
+            val limit = config.cleanup().batchSize()
+            do {
+                val deleted = maintenance.deletePermissionChecksBefore(cutoff, limit)
+            } while (deleted == limit)
         } finally {
             cleanupLock.unlock()
         }

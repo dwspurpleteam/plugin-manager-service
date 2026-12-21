@@ -66,6 +66,8 @@ class MemoryStores :
         }
     }
     override suspend fun find(activationId: UUID) = activation.takeIf { it.activationId == activationId }
+    override suspend fun recordRejection(callId: String, kind: Permission.Kind) = Unit
+
     override suspend fun permitted(
         callId: String,
         activationId: UUID?,
@@ -77,6 +79,8 @@ class MemoryStores :
         val visible = activation.state == ActivationState.ACTIVE ||
             (activationId != null && activation.state == ActivationState.ACTIVATING)
         val matches = when (permission) {
+            is Permission.Invalid -> false
+
             is Permission.Action -> permission.name in route.allowedActions
 
             is Permission.Media -> permission.type in route.allowedMediaTypes

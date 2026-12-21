@@ -13,7 +13,7 @@ class RuntimePolicyValidator(config: PluginManagerConfig) {
             config.http().connectTimeout(), config.http().requestTimeout(), config.http().searchTimeout(),
             config.health().timeout(), config.health().interval(), config.worker().pollInterval(),
             config.worker().leaseDuration(), config.cache().ttl(), config.cache().timeout(),
-            config.cleanup().historyRetention(), config.cleanup().interval(),
+            config.cleanup().historyRetention(), config.cleanup().interval(), config.activation().idleTimeout(),
         ) + config.activation().retryDelays()
         require(durations.all { it.toMillis() > 0 }) { "Durations must be at least one millisecond" }
         val limits = listOf(

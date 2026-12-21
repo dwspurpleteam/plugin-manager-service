@@ -39,6 +39,8 @@ interface PluginManagerConfig {
 
     /** Ограничения и повторы фоновой активации. */
     interface Activation {
+        fun idleTimeout(): Duration
+
         fun concurrency(): Int
 
         fun attempts(): Int

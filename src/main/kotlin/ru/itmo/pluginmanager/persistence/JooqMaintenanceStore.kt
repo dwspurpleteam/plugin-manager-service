@@ -31,6 +31,22 @@ class JooqMaintenanceStore(private val transaction: JooqTransaction) : Maintenan
         }
     }
 
+    override suspend fun deletePermissionChecksBefore(cutoff: Instant, limit: Int): Int {
+        require(limit > 0)
+        return transaction.transaction { dsl ->
+            dsl.query(
+                """
+                DELETE FROM permission_check_event WHERE event_id IN (
+                    SELECT event_id FROM permission_check_event
+                    WHERE checked_at < ? ORDER BY checked_at, event_id LIMIT ?
+                )
+                """.trimIndent(),
+                cutoff.atOffset(ZoneOffset.UTC),
+                limit,
+            ).awaitSingle()
+        }
+    }
+
     override suspend fun deleteInactiveRoutes(limit: Int): Int {
         require(limit > 0)
         return transaction.transaction { dsl ->
