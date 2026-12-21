@@ -12,7 +12,6 @@ import ru.itmo.pluginmanager.domain.ActivationRequest
 import ru.itmo.pluginmanager.domain.ActivationRoute
 import ru.itmo.pluginmanager.domain.ActivationState
 import ru.itmo.pluginmanager.domain.ErrorCode
-import ru.itmo.pluginmanager.domain.PluginManagerException
 import ru.itmo.pluginmanager.domain.PluginSelection
 import ru.itmo.pluginmanager.domain.RegistrationResult
 import ru.itmo.pluginmanager.jooq.generated.Tables.ACTIVATION_ROUTE
@@ -28,9 +27,12 @@ import ru.itmo.pluginmanager.jooq.generated.enums.ActivationState as DatabaseAct
 import ru.itmo.pluginmanager.jooq.generated.enums.ActivationWorkKind as DatabaseActivationWorkKind
 
 @ApplicationScoped
-class JooqActivationStore(private val tx: JooqTransaction, private val mapper: ObjectMapper) : ActivationStore {
+class JooqActivationStore(
+    private val tx: JooqTransaction,
+    private val mapper: ObjectMapper,
+    private val activity: ActivationActivity,
+) : ActivationStore {
     private val controlUrl = field(name("control_url"), String::class.java)
-    private val controlUrlUnknown = field(name("control_url_unknown"), Boolean::class.javaObjectType)
 
     override suspend fun register(request: ActivationRequest): RegistrationResult = tx.transaction { dsl ->
         val id = UUID.randomUUID()
@@ -95,11 +97,6 @@ class JooqActivationStore(private val tx: JooqTransaction, private val mapper: O
         if (record.state == DatabaseActivationState.STOPPED) {
             return@transaction record.toDomain(mapper)
         }
-        if (dsl.select(controlUrlUnknown).from(PLUGIN_ACTIVATION)
-                .where(PLUGIN_ACTIVATION.ACTIVATION_ID.eq(activationId)).awaitSingle().value1() == true
-        ) {
-            throw missingControlUrl()
-        }
         if (record.state == DatabaseActivationState.STOPPING &&
             dsl.selectOne().from(ACTIVATION_WORK).where(ACTIVATION_WORK.ACTIVATION_ID.eq(activationId))
                 .awaitFirstOrNull() != null
@@ -107,24 +104,9 @@ class JooqActivationStore(private val tx: JooqTransaction, private val mapper: O
             return@transaction record.toDomain(mapper)
         }
 
-        if (record.state != DatabaseActivationState.STOPPING) {
-            dsl.changeState(record, ActivationState.STOPPING, null)
-        }
         // A claimed activation may still be delivering its control message.
         val activationLeaseUntil = work?.takeIf { it.value2() == "ACTIVATE" }?.value1()
-        dsl.query(
-            """
-                INSERT INTO activation_work (activation_id, kind, requested_by, next_run_at)
-                VALUES (?, 'DEACTIVATE', ?, COALESCE(?::timestamptz, clock_timestamp()))
-                ON CONFLICT (activation_id) DO UPDATE
-                SET kind = EXCLUDED.kind, requested_by = EXCLUDED.requested_by,
-                    next_run_at = EXCLUDED.next_run_at, attempt_count = 0, consecutive_health_failures = 0,
-                    lease_token = NULL, lease_until = NULL, last_error_code = NULL
-            """.trimIndent(),
-            activationId,
-            requestedBy,
-            activationLeaseUntil,
-        ).awaitSingle()
+        dsl.enqueueDeactivation(record, requestedBy, activationLeaseUntil)
         dsl.selectFrom(PLUGIN_ACTIVATION)
             .where(PLUGIN_ACTIVATION.ACTIVATION_ID.eq(activationId)).awaitSingle().toDomain(mapper)
     }
@@ -227,6 +209,7 @@ class JooqActivationStore(private val tx: JooqTransaction, private val mapper: O
                 .where(ACTIVATION_WORK.ACTIVATION_ID.eq(lease.activationId))
                 .awaitSingle()
         }
+        activity.record(lease.activationId)
     }
 
     override suspend fun fail(lease: WorkLease, reason: ErrorCode) {
@@ -239,8 +222,3 @@ class JooqActivationStore(private val tx: JooqTransaction, private val mapper: O
         }
     }
 }
-
-private fun missingControlUrl() = PluginManagerException(
-    ErrorCode.PLUGIN_DEACTIVATION_UNAVAILABLE,
-    "Original plugin control URL is unavailable",
-)

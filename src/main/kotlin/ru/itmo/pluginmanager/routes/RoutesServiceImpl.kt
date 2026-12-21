@@ -20,38 +20,37 @@ import ru.itmo.pluginmanager.routes.v1.MediaType as RouteMediaType
 class RoutesServiceImpl(private val permissions: PermissionStore, private val secrets: ActivationSecrets) :
     RoutesService {
     override suspend fun checkAction(request: CheckActionPermissionRequest): CheckActionPermissionResponse {
-        val allowed = request.activationId.isNotBlank() && request.action.isNotBlank() &&
-            permitted(request.callId, request.activationId, request.activationSecret, Permission.Action(request.action))
-                .isNotEmpty()
+        val action = request.action.takeIf { it.isNotBlank() && '\u0000' !in it }
+            ?.let(Permission::Action) ?: Permission.Invalid(Permission.Kind.ACTION)
+        val allowed = permitted(request.callId, request.activationId, request.activationSecret, action).isNotEmpty()
         return CheckActionPermissionResponse.newBuilder().setAllowed(allowed).build()
     }
 
     override suspend fun getPermissionsForEvent(request: CheckEventPermissionRequest): CheckEventPermissionResponse {
-        val pluginIds = request.eventType.eventName()?.let { name ->
-            val event = Permission.Event(name, request.eventType.groupName())
-            permitted(request.callId, request.activationId, request.activationSecret, event)
-                .map { it.id }.distinct()
-        }.orEmpty()
+        val event = request.eventType.eventName()?.let { Permission.Event(it, request.eventType.groupName()) }
+            ?: Permission.Invalid(Permission.Kind.EVENT)
+        val pluginIds = permitted(request.callId, request.activationId, request.activationSecret, event)
+            .map { it.id }.distinct()
         return CheckEventPermissionResponse.newBuilder()
-            .setEventType(request.eventType)
+            .setEventTypeValue(request.eventTypeValue)
             .setCanSend(pluginIds.isNotEmpty())
             .addAllPluginIds(pluginIds)
             .build()
     }
 
     override suspend fun getPermissionsForMedia(request: CheckMediaPermissionRequest): CheckMediaPermissionResponse {
-        val pluginIds = request.mediaType.manifestMediaType()?.let { type ->
-            permitted(request.callId, request.activationId, request.activationSecret, Permission.Media(type))
-                .map { plugin ->
-                    PluginInfo.newBuilder()
-                        .setPluginId(plugin.id)
-                        .setPluginVersion(plugin.version)
-                        .build()
-                }
-                .distinct()
-        }.orEmpty()
+        val media = request.mediaType.manifestMediaType()?.let(Permission::Media)
+            ?: Permission.Invalid(Permission.Kind.MEDIA)
+        val pluginIds = permitted(request.callId, request.activationId, request.activationSecret, media)
+            .map { plugin ->
+                PluginInfo.newBuilder()
+                    .setPluginId(plugin.id)
+                    .setPluginVersion(plugin.version)
+                    .build()
+            }
+            .distinct()
         return CheckMediaPermissionResponse.newBuilder()
-            .setMediaType(request.mediaType)
+            .setMediaTypeValue(request.mediaTypeValue)
             .setCanSend(pluginIds.isNotEmpty())
             .addAllPlugins(pluginIds)
             .build()
@@ -63,11 +62,14 @@ class RoutesServiceImpl(private val permissions: PermissionStore, private val se
         secret: String,
         permission: Permission,
     ): List<PermittedPlugin> {
-        if (activationId.isEmpty()) return permissions.permitted(callId, null, permission)
-        return runCatching { UUID.fromString(activationId) }.getOrNull()
-            ?.takeIf { secrets.matches(callId, activationId, secret) }
-            ?.let { permissions.permitted(callId, it, permission) }
-            .orEmpty()
+        val id = activationId.takeIf { it.isNotEmpty() }?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        val byCall = activationId.isEmpty() && permission.kind != Permission.Kind.ACTION
+        val authenticated = byCall || (id != null && secrets.matches(callId, activationId, secret))
+        if (!authenticated || '\u0000' in callId) {
+            permissions.recordRejection(callId, permission.kind)
+            return emptyList()
+        }
+        return permissions.permitted(callId, id, permission)
     }
 
     private fun EventType.eventName(): String? = eventNames[this]
