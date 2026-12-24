@@ -65,6 +65,7 @@ jobs:
           name: quarkus-app
           path: build/quarkus-app
           if-no-files-found: error
+          retention-days: 7
 
   test:
     name: Tests
